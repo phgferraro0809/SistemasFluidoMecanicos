@@ -136,10 +136,15 @@ def identificarModosBomba(dados):
     if "QBtotal" in conhecidos:
         if "serie" in modos_identificados:
             modos_identificados.remove("serie")
+            
+    if {"a", "b", "c"}.issubset(conhecidos):
+        if "curva" not in modos_identificados:
+            modos_identificados.append("curva")
 
-    elif "QB1" in conhecidos or "QB2" in conhecidos:
-        if "paralelo" in modos_identificados:
-            modos_identificados.remove("paralelo")
+    if {"H0", "k"}.issubset(conhecidos):
+        if "curva_simplificada" not in modos_identificados:
+            modos_identificados.append("curva_simplificada")
+
 
     return modos_identificados
 
@@ -654,6 +659,10 @@ def resolver(
         if not houve_calculo:
             break
 
+    verificarDadosConsistentes(
+        equacoes,
+        conhecidos
+    )
 
     resultados = {
         simbolo.name: valor

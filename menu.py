@@ -1,8 +1,12 @@
-
+import sqlite3
+from resolucoes import salvar_resolucao
 import hidraulica as hi
-
 from solver import resolver, carregarEquacoes, MODOS_BOMBA
 from sistemas import simularRede, mostrarRede, gerarGraficos
+from cadastros import menuCadastros
+from fluidos_db import selecionar_fluido
+from bombas_db import selecionar_bomba
+from resolucoes import listar_resolucoes, buscar_resolucao
 
 VARIAVEIS = {
     "rho": ("Massa específica", "kg/m³"),
@@ -178,6 +182,55 @@ def confirmar(mensagem):
             "Digite 's' para sim ou 'n' para não."
         )
 
+def oferecerSalvarResolucao(
+    tipo,
+    dados,
+    resultados,
+    historico=None,
+    configuracao=None
+):
+
+    if not confirmar(
+        "Deseja salvar esta resolução?"
+    ):
+        return
+
+    nome = input(
+        "Nome da resolução "
+        "(Enter para nome automático): "
+    ).strip()
+
+    try:
+
+        id_resolucao = salvar_resolucao(
+            tipo=tipo,
+            titulo=nome,
+            dados=dados,
+            resultados=resultados,
+            historico=historico,
+            configuracao=configuracao
+        )
+
+        print(
+            "\nResolução salva com sucesso!"
+        )
+
+        print(
+            f"ID da resolução: {id_resolucao}"
+        )
+
+    except (
+        sqlite3.Error,
+        OSError,
+        TypeError,
+        ValueError
+    ) as erro:
+
+        print(
+            f"\nNão foi possível salvar: {erro}"
+        )
+
+
 def descrever(nome):
     return VARIAVEIS.get(
         nome,
@@ -231,8 +284,6 @@ def escolherModelo(tipo):
     modo_bernoulli = None
     modo_bomba = None
 
-    # Bombas serão identificadas pelo solver,
-    # sem selecionar fórmulas manualmente.
     if tipo == "2":
         modo_bomba = "automatico"
 
@@ -306,16 +357,33 @@ def obterVariaveis(modo_bernoulli=None, modo_bomba=None):
 
     return sorted(variaveis)
 
-def receberDados(variaveis):
+def receberDados(variaveis, dados_iniciais=None):
+
+    dados = dict(dados_iniciais or {})
+
+    disponiveis = [
+        nome for nome in variaveis
+        if nome not in dados
+    ]
 
     titulo("INFORMAÇÕES DISPONÍVEIS")
 
+    if dados:
+        print("\nPropriedades preenchidas automaticamente:")
+
+        for nome, valor in dados.items():
+            descricao, unidade = descrever(nome)
+
+            print(
+                f"{nome} = {formatar(valor)} {unidade}"
+            )
+
     print(
-        "Informe quais grandezas você conhece.\n"
+        "\nInforme quais grandezas você conhece.\n"
         "Digite os códigos separados por vírgula.\n"
     )
 
-    for i, nome in enumerate(variaveis, 1):
+    for i, nome in enumerate(disponiveis, 1):
 
         descricao, unidade = descrever(nome)
 
@@ -347,8 +415,9 @@ def receberDados(variaveis):
 
                 indice = int(item) - 1
 
-                if 0 <= indice < len(variaveis):
-                    nome = variaveis[indice]
+                if 0 <= indice < len(disponiveis):
+                    nome = disponiveis[indice]
+
                 else:
                     invalidas.append(item)
                     continue
@@ -356,7 +425,7 @@ def receberDados(variaveis):
             else:
                 nome = item
 
-            if nome not in variaveis:
+            if nome not in disponiveis:
                 invalidas.append(item)
                 continue
 
@@ -371,7 +440,7 @@ def receberDados(variaveis):
             print("Informe novamente as variáveis.")
             continue
 
-        if not selecionadas:
+        if not selecionadas and not dados:
             print("Informe pelo menos uma variável.")
             continue
 
@@ -392,8 +461,6 @@ def receberDados(variaveis):
 
     rendimentos = {"eta", "eta_motor"}
 
-    dados = {}
-
     titulo("VALORES CONHECIDOS")
 
     for nome in selecionadas:
@@ -405,7 +472,7 @@ def receberDados(variaveis):
         if nome in rendimentos:
 
             valor = lerNumero(
-                f"Valor em {unidade or 'adimensional'}: ",
+                (f"Valor em {unidade}: " if unidade else "Valor: "),
                 minimo=0,
                 minimo_exclusivo=True,
                 maximo=1
@@ -414,7 +481,7 @@ def receberDados(variaveis):
         elif nome in positivas:
 
             valor = lerNumero(
-                f"Valor em {unidade or 'adimensional'}: ",
+                (f"Valor em {unidade}: " if unidade else "Valor: "),
                 minimo=0,
                 minimo_exclusivo=True
             )
@@ -422,14 +489,14 @@ def receberDados(variaveis):
         elif nome in nao_negativas:
 
             valor = lerNumero(
-                f"Valor em {unidade or 'adimensional'}: ",
+                (f"Valor em {unidade}: " if unidade else "Valor: "),
                 minimo=0
             )
 
         else:
 
             valor = lerNumero(
-                f"Valor em {unidade or 'adimensional'}: "
+                (f"Valor em {unidade}: " if unidade else "Valor: "),
             )
 
         dados[nome] = valor
@@ -542,6 +609,7 @@ def mostrarResultados(resultados, historico, objetivo):
                 "de equações simultâneas."
             )
 
+
 def menuEquacoes(tipo):
 
     modo_bernoulli, modo_bomba = escolherModelo(tipo)
@@ -551,14 +619,55 @@ def menuEquacoes(tipo):
         modo_bomba
     )
 
-    dados = receberDados(variaveis)
+    dados_iniciais = {}
+
+    if tipo == "2":
+
+        dados_bomba = selecionar_bomba()
+
+        dados_iniciais.update(dados_bomba)
+
+    if "rho" in variaveis and "mu" in variaveis:
+
+        dados_fluido = selecionar_fluido(
+            permitir_pular=True
+        )
+
+        dados_iniciais.update(dados_fluido)
+
+    dados = receberDados(
+        variaveis,
+        dados_iniciais=dados_iniciais
+    )
 
     objetivo = escolherObjetivo(
         variaveis,
         dados
     )
 
-    metodo_atrito = escolherMetodoAtrito()
+    print("\nMÉTODO DE ATRITO TURBULENTO")
+    print("1 - Haaland")
+    print("2 - Colebrook")
+
+    while True:
+
+        metodo = input(
+            "Escolha [1]: "
+        ).strip()
+
+        if metodo in ("", "1", "2"):
+            break
+
+        print(
+            "\nOpção inválida. "
+            "Digite 1 ou 2."
+        )
+
+    metodo_atrito = (
+        "colebrook"
+        if metodo == "2"
+        else "haaland"
+    )
 
     resultados, historico = resolver(
         dados,
@@ -568,11 +677,34 @@ def menuEquacoes(tipo):
         metodo_atrito=metodo_atrito
     )
 
+
     mostrarResultados(
         resultados,
         historico,
         objetivo
     )
+
+    if historico and (
+        objetivo is None
+        or objetivo in resultados
+    ):
+
+        oferecerSalvarResolucao(
+            tipo=(
+                "hidraulica"
+                if tipo == "1"
+                else "bomba"
+            ),
+            dados=dados,
+            resultados=resultados,
+            historico=historico,
+            configuracao={
+                "objetivo": objetivo,
+                "modo_bernoulli": modo_bernoulli,
+                "modo_bomba": modo_bomba,
+                "metodo_atrito": metodo_atrito
+            }
+        )
 
     return resultados
 
@@ -785,18 +917,20 @@ def menuRedes():
     nos = receberNos()
     trechos = receberTrechos(nos)
 
+    
     titulo("PROPRIEDADES DO FLUIDO")
 
-    rho = lerNumero(
-        "Massa específica (kg/m³): "
+    dados_fluido = selecionar_fluido(
+        permitir_pular=False
     )
 
-    mu = lerNumero(
-        "Viscosidade dinâmica (Pa.s): "
-    )
+    rho = dados_fluido["rho"]
+    mu = dados_fluido["mu"]
 
     g = lerNumero(
-        "Gravidade (m/s²): "
+        "Gravidade (m/s²): ",
+        minimo=0,
+        minimo_exclusivo=True
     )
 
     metodo = escolherMetodoAtrito()
@@ -827,7 +961,388 @@ def menuRedes():
                 )
             )
 
+    
+    if resultados.get("convergiu", False):
+
+        oferecerSalvarResolucao(
+            tipo="rede",
+            dados={
+                "nos": nos,
+                "trechos": trechos,
+                "rho": rho,
+                "mu": mu,
+                "g": g
+            },
+            resultados=resultados,
+            historico=[],
+            configuracao={
+                "metodo_atrito": metodo
+            }
+        )
+
+
     return resultados
+
+
+def exibirValorSalvo(valor):
+
+    if isinstance(valor, bool):
+        return "Sim" if valor else "Não"
+
+    if valor is None:
+        return "Não informado"
+
+    if isinstance(valor, (int, float)):
+        return formatar(valor)
+
+    return str(valor)
+
+
+def exibirEstruturaSalva(estrutura, nivel=0):
+
+    espacos = " " * nivel
+
+    if isinstance(estrutura, dict):
+
+        for chave, valor in estrutura.items():
+
+            if isinstance(valor, (dict, list)):
+
+                print(f"{espacos}{chave}:")
+
+                exibirEstruturaSalva(
+                    valor,
+                    nivel + 4
+                )
+
+            else:
+
+                descricao, unidade = descrever(chave)
+
+                texto = exibirValorSalvo(valor)
+
+                if unidade:
+                    texto += f" {unidade}"
+
+                print(
+                    f"{espacos}{chave} = {texto}"
+                )
+
+    elif isinstance(estrutura, list):
+
+        for i, valor in enumerate(estrutura, 1):
+
+            if isinstance(valor, (dict, list)):
+
+                print(f"{espacos}[{i}]:")
+
+                exibirEstruturaSalva(
+                    valor,
+                    nivel + 4
+                )
+
+            else:
+
+                print(
+                    f"{espacos}- "
+                    f"{exibirValorSalvo(valor)}"
+                )
+
+    else:
+
+        print(
+            f"{espacos}{exibirValorSalvo(estrutura)}"
+        )
+
+
+def mostrarResolucaoSalva(resolucao):
+
+    titulo("RESOLUÇÃO SALVA")
+
+    print(f"ID: {resolucao['id']}")
+    print(f"Nome: {resolucao['titulo']}")
+    print(f"Tipo: {resolucao['tipo']}")
+    print(f"Data: {resolucao['criado_em']}")
+
+    titulo("DADOS INFORMADOS")
+
+    exibirEstruturaSalva(
+        resolucao["dados"]
+    )
+
+    titulo("RESULTADOS CALCULADOS")
+
+    exibirEstruturaSalva(
+        resolucao["resultados"]
+    )
+
+    titulo("ETAPAS DOS CÁLCULOS")
+
+    historico = resolucao["historico"]
+
+    if historico:
+
+        for etapa in historico:
+            print(etapa)
+
+    else:
+
+        print(
+            "Nenhuma etapa individual registrada."
+        )
+
+    titulo("CONFIGURAÇÕES UTILIZADAS")
+
+    configuracao = resolucao["configuracao"]
+
+    if configuracao:
+
+        exibirEstruturaSalva(
+            configuracao
+        )
+
+    else:
+
+        print("Nenhuma configuração adicional.")
+
+
+def menuExerciciosCadastrados():
+    import json
+    from contextlib import closing
+    from database import conectar
+
+    while True:
+        with closing(conectar()) as conexao:
+            exercicios = conexao.execute("""
+                SELECT id, numero, item, assunto
+                FROM exercicios
+                ORDER BY
+                    CAST(capitulo AS INTEGER),
+                    CAST(numero AS REAL),
+                    numero, item
+            """).fetchall()
+
+        titulo("EXERCÍCIOS CADASTRADOS")
+
+        if not exercicios:
+            print("Não há exercícios cadastrados.")
+            return
+
+        print(f"Total: {len(exercicios)} exercícios\n")
+
+        for ex in exercicios:
+            numero = ex["numero"]
+
+            if ex["item"]:
+                numero += f" ({ex['item']})"
+
+            assunto = ex["assunto"] or "Sem descrição"
+
+            print(
+                f"ID {ex['id']:>3} | "
+                f"{numero:<12} | {assunto}"
+            )
+
+        print("\n0 - Voltar")
+
+        escolha = input(
+            "ID do exercício que deseja visualizar: "
+        ).strip()
+
+        if escolha == "0":
+            return
+
+        if not escolha.isdigit():
+            print("Digite um ID válido.")
+            continue
+
+        with closing(conectar()) as conexao:
+            exercicio = conexao.execute("""
+                SELECT *
+                FROM exercicios
+                WHERE id = ?
+            """, (int(escolha),)).fetchone()
+
+            if exercicio is None:
+                print("Exercício não encontrado.")
+                continue
+
+            graficos = conexao.execute("""
+                SELECT titulo, caminho
+                FROM graficos_exercicios
+                WHERE exercicio_id = ?
+                ORDER BY id
+            """, (exercicio["id"],)).fetchall()
+
+        numero = exercicio["numero"]
+
+        if exercicio["item"]:
+            numero += f" ({exercicio['item']})"
+
+        titulo(f"EXERCÍCIO {numero}")
+
+        print(f"Livro: {exercicio['livro']}")
+        print(f"Edição: {exercicio['edicao']}")
+        print(
+            f"Assunto: "
+            f"{exercicio['assunto'] or 'Não informado'}"
+        )
+        print(f"Tipo: {exercicio['tipo']}")
+
+        titulo("DADOS CADASTRADOS")
+
+        exibirEstruturaSalva(
+            json.loads(exercicio["dados_json"])
+        )
+
+        titulo("RESULTADOS DE REFERÊNCIA")
+
+        exibirEstruturaSalva(
+            json.loads(
+                exercicio["resultados_esperados_json"]
+            )
+        )
+
+        if exercicio["observacoes"]:
+            titulo("OBSERVAÇÕES")
+            print(exercicio["observacoes"])
+
+        if graficos:
+            titulo("GRÁFICOS ASSOCIADOS")
+
+            for grafico in graficos:
+                print(
+                    f"{grafico['titulo']}: "
+                    f"{grafico['caminho']}"
+                )
+
+        print(
+            "\nEstes são dados armazenados; "
+            "o exercício não foi recalculado."
+        )
+
+        input(
+            "Pressione ENTER para voltar à lista..."
+        )
+
+
+def menuConsultaBanco():
+    while True:
+        titulo("CONSULTAR BANCO DE DADOS")
+
+        print("1 - Exercícios cadastrados")
+        print("2 - Resoluções salvas pelo programa")
+        print("0 - Voltar ao menu principal")
+
+        opcao = input(
+            "Escolha uma opção: "
+        ).strip()
+
+        if opcao == "0":
+            return
+
+        elif opcao == "1":
+            menuExerciciosCadastrados()
+
+        elif opcao == "2":
+            menuResolucoesSalvas()
+
+        else:
+            print("Opção inválida.")
+
+
+def menuResolucoesSalvas():
+
+    while True:
+
+        titulo("RESOLUÇÕES SALVAS")
+
+        resolucoes = listar_resolucoes()
+
+        if not resolucoes:
+
+            print(
+                "Nenhuma resolução salva "
+                "foi encontrada."
+            )
+
+            return
+
+        print(
+            f"{'ID':<6}"
+            f"{'NOME':<35}"
+            f"{'TIPO':<12}"
+            f"DATA"
+        )
+
+        print("-" * 75)
+
+        ids_validos = set()
+
+        for resolucao in resolucoes:
+
+            id_resolucao = resolucao["id"]
+
+            ids_validos.add(id_resolucao)
+
+            nome = resolucao["titulo"]
+
+            if len(nome) > 32:
+                nome = nome[:29] + "..."
+
+            print(
+                f"{id_resolucao:<6}"
+                f"{nome:<35}"
+                f"{resolucao['tipo']:<12}"
+                f"{resolucao['criado_em']}"
+            )
+
+        print("\n0 - Voltar ao menu principal")
+
+        escolha = input(
+            "\nDigite o ID da resolução: "
+        ).strip()
+
+        if escolha == "0":
+            return
+
+        if not escolha.isdigit():
+
+            print("Informe um ID válido.")
+            continue
+
+        id_resolucao = int(escolha)
+
+        if id_resolucao not in ids_validos:
+
+            print(
+                "Resolução não encontrada."
+            )
+
+            continue
+
+        resolucao = buscar_resolucao(
+            id_resolucao
+        )
+
+        if resolucao is None:
+
+            print(
+                "A resolução não está mais "
+                "disponível."
+            )
+
+            continue
+
+        mostrarResolucaoSalva(
+            resolucao
+        )
+
+        input(
+            "\nPressione ENTER para voltar "
+            "à lista de resoluções..."
+        )
+
 
 def menu():
 
@@ -839,13 +1354,15 @@ def menu():
         print("2 - Resolver problemas de bombas")
         print("3 - Simular rede de tubulações")
         print("4 - Escoamento em canais abertos")
+        print("5 - Cadastros")
+        print("6 - Consultar resoluções salvas")
         print("0 - Sair")
 
         opcao = input(
             "\nEscolha uma opção: "
         ).strip()
 
-        if opcao not in ("0", "1", "2", "3", "4"):
+        if opcao not in ("0", "1", "2", "3", "4", "5", "6"):
             print("\nOpção inválida. Tente novamente.")
             continue
 
@@ -862,6 +1379,14 @@ def menu():
 
             elif opcao == "4":
                 menuCanais()
+
+            elif opcao == "5":
+                menuCadastros()
+                continue
+
+            elif opcao == "6":
+                menuConsultaBanco()
+                continue
 
         except (
             ValueError,
@@ -881,10 +1406,12 @@ def menuCanais():
 
     titulo("ESCOAMENTO EM CANAIS ABERTOS")
 
-    equacoes = carregarEquacoes(
-        modo_canal=True
-    )
-
+    equacoes = [
+        ("energiaEspecifica", hi.energiaEspecifica()),
+        ("profundidadeCritica", hi.profundidadeCritica()),
+        ("energiaMinima", hi.energiaMinima())
+    ]
+    
     variaveis = sorted({
         simbolo.name
         for _, equacao in equacoes
@@ -892,6 +1419,7 @@ def menuCanais():
     })
 
     dados = receberDados(variaveis)
+    dados_iniciais = dados.copy()
 
     objetivo = escolherObjetivo(
         variaveis,
@@ -978,6 +1506,36 @@ def menuCanais():
 
             print("Opção inválida. Tente novamente.")
 
+    tem_alternativas = bool(
+        alternativas.get(objetivo)
+    )
+
+    objetivo_resolvido = (
+        objetivo is None
+        or objetivo in resultados
+    )
+
+    if historico and objetivo_resolvido:
+        solucao_escolhida = None
+
+        if (
+            tem_alternativas
+            and objetivo in dados
+        ):
+            solucao_escolhida = dados[objetivo]
+
+        oferecerSalvarResolucao(
+            tipo="canal",
+            dados=dados_iniciais,
+            resultados=resultados,
+            historico=historico,
+            configuracao={
+                "objetivo": objetivo,
+                "alternativas": alternativas,
+                "solucao_escolhida": solucao_escolhida
+            }
+        )
+
     if not confirmar(
         "Deseja gerar o gráfico?"
     ):
@@ -1031,7 +1589,7 @@ def menuCanais():
         pontos_criticos=True,
         titulo="Energia Específica - Canal Retangular",
         salvar=confirmar("Deseja salvar o gráfico?"),
-        arquivo="energia_especifica.png"
+        arquivo=None
     )
     return resultados
 

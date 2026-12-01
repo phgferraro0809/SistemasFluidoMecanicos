@@ -10,7 +10,6 @@ from scipy.optimize import least_squares
 import hidraulica as hi
 import bombas as bo
 
-# Darcy-Weisbach
 eq_hf = sp.solve(
     hi.perdaDistribuida(), hi.hf
 )[0]
@@ -161,7 +160,6 @@ def calcularTrecho(
     else:
         f = 0.0
 
-    # Perda distribuída
     if abs(Q) < 1e-14:
         hf = 0.0
 
@@ -356,7 +354,6 @@ def simularRede(
 
     nQ = len(nomes_trechos)
 
-    # Índices das incógnitas
     indice_Q = {
         nome: i
         for i, nome in enumerate(nomes_trechos)
@@ -428,7 +425,6 @@ def simularRede(
                 metodo_atrito
             )
 
-            # Hi + HB - Hj = perda assinada
             erro = (
                 Hi
                 + calculo["HB"]
@@ -487,7 +483,6 @@ def simularRede(
         H = float(cargaNo(nome, x))
         z = dados["z"]
 
-        # Pressão manométrica no nó
         P = rho * g * (H - z)
 
         resultados_nos[nome] = {
@@ -624,14 +619,12 @@ def gerarGraficos(
     titulo=None,
     salvar=False,
     arquivo=None,
-    mostrar=True
+    mostrar=True,
+    capitulo_exercicio=None,
+    numero_exercicio=None,
+    item_exercicio=""
 ):
-
     constantes = constantes or {}
-
-    # ==========================================
-    # REDES HIDRÁULICAS
-    # ==========================================
 
     modo_rede = (
         len(args) >= 3
@@ -658,7 +651,6 @@ def gerarGraficos(
         nomes_t = list(resultados["trechos"])
         nomes_n = list(resultados["nos"])
 
-        # Curvas das bombas
         ax = axs[0, 0]
         encontrou = False
 
@@ -705,7 +697,6 @@ def gerarGraficos(
         )
         ax.grid(alpha=0.3)
 
-        # Distribuição de vazão
         ax = axs[0, 1]
         qs = [
             resultados["trechos"][n]["Q"]
@@ -721,7 +712,6 @@ def gerarGraficos(
         )
         ax.grid(axis="x", alpha=0.3)
 
-        # Cargas dos nós
         ax = axs[1, 0]
         pos = np.arange(len(nomes_n))
 
@@ -751,7 +741,6 @@ def gerarGraficos(
         ax.legend()
         ax.grid(alpha=0.3)
 
-        # Perdas distribuídas e localizadas
         ax = axs[1, 1]
         hf = np.array([
             resultados["trechos"][n]["hf"]
@@ -788,10 +777,6 @@ def gerarGraficos(
         )
         ax.legend()
         ax.grid(axis="y", alpha=0.3)
-
-    # ==========================================
-    # EQUAÇÕES SIMBÓLICAS
-    # ==========================================
 
     elif equacao is not None:
 
@@ -880,7 +865,6 @@ def gerarGraficos(
                     validos += 1
 
                     if pontos_criticos:
-                        # Mínimos interiores da curva
                         try:
                             derivada = sp.diff(ramo, eixo_y)
                             raizes = sp.solve(
@@ -930,10 +914,6 @@ def gerarGraficos(
 
                 if validos == 0:
                     implicitas.append((atual, legenda))
-
-        # ======================================
-        # LIMITES AUTOMÁTICOS
-        # ======================================
 
         if intervalo_y is None:
             referencias_y = [
@@ -1025,10 +1005,6 @@ def gerarGraficos(
         else:
             xmin, xmax = intervalo_x
 
-        # ======================================
-        # DESENHO DAS CURVAS
-        # ======================================
-
         fig, ax = plt.subplots(
             figsize=(10, 7),
             constrained_layout=True
@@ -1050,7 +1026,6 @@ def gerarGraficos(
                 )
                 desenhou = True
 
-        # Equações que não puderam ser isoladas
         if implicitas:
             X, Y = np.meshgrid(
                 np.linspace(xmin, xmax, 350),
@@ -1150,10 +1125,6 @@ def gerarGraficos(
         if ax.get_legend_handles_labels()[0]:
             ax.legend()
 
-    # ==========================================
-    # DADOS NUMÉRICOS
-    # ==========================================
-
     elif dados_grafico is not None:
         fig, ax = plt.subplots(
             figsize=(10, 7),
@@ -1199,16 +1170,45 @@ def gerarGraficos(
             "ou dados numéricos."
         )
 
-    # ==========================================
-    # SALVAMENTO E EXIBIÇÃO
-    # ==========================================
-
     if salvar:
-        os.makedirs("graficos", exist_ok=True)
+
+        pasta_projeto = os.path.dirname(
+            os.path.abspath(__file__)
+        )
+
+        pasta_graficos = os.path.join(
+            pasta_projeto,
+            "graficos"
+        )
+
+        os.makedirs(
+            pasta_graficos,
+            exist_ok=True
+        )
+
+        if arquivo is None:
+            from datetime import datetime
+
+            identificador = (
+                f"ex_{str(numero_exercicio).replace('.', '_')}"
+                if numero_exercicio is not None
+                else "grafico"
+            )
+
+            arquivo = (
+                f"{identificador}_"
+                f"{datetime.now():%Y%m%d_%H%M%S_%f}.png"
+            )
+            
+        if os.path.basename(arquivo) != arquivo:
+            raise ValueError(
+                "Informe apenas o nome do arquivo, "
+                "sem diretórios."
+            )
 
         caminho = os.path.join(
-            "graficos",
-            arquivo or "grafico.png"
+            pasta_graficos,
+            arquivo
         )
 
         fig.savefig(
@@ -1217,7 +1217,39 @@ def gerarGraficos(
             bbox_inches="tight"
         )
 
-        print(f"\nGráfico salvo em: {caminho}")
+        print(
+            f"\nGráfico salvo em: {caminho}"
+        )
+
+        if numero_exercicio is not None:
+
+            if capitulo_exercicio is None:
+                raise ValueError(
+                    "Informe capitulo_exercicio "
+                    "para associar o gráfico ao BD."
+                )
+
+            from graficos_db import (
+                registrar_grafico
+            )
+
+            grafico_id = registrar_grafico(
+                capitulo=capitulo_exercicio,
+                numero=numero_exercicio,
+                item=item_exercicio,
+                titulo=(
+                    titulo
+                    or f"Gráfico do exercício "
+                       f"{numero_exercicio}"
+                ),
+                caminho=caminho
+            )
+
+            print(
+                f"Gráfico associado ao "
+                f"exercício {numero_exercicio}. "
+                f"ID no banco: {grafico_id}"
+            )
 
     if mostrar:
         plt.show()
